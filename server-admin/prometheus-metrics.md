@@ -66,7 +66,7 @@ The server exposes Prometheus metrics at `/api/v1/metrics`: run counts and durat
 ## Metrics
 
 ::: info Run counts cover today
-The run metrics are computed at each scrape from the runs started since midnight in the server's time zone. `dagu_dag_runs_total` and `dagu_dag_runs_total_by_dag` drop to zero at midnight, and a run moves between `status` labels as it progresses. The duration and queue-wait histograms are built from the same runs.
+The run metrics are computed at each scrape from the runs started since midnight in the server's time zone. `dagu_dag_runs_total` and `dagu_dag_runs_total_by_dag` drop to zero at midnight, and a run moves between `status` labels as it progresses or is retried. Both are gauges, so do not use `rate()` or `increase()` on them. The duration and queue-wait histograms are built from the same runs.
 :::
 
 ### Server and Scheduler
@@ -85,10 +85,10 @@ The run metrics are computed at each scrape from the runs started since midnight
 | --- | --- | --- |
 | `dagu_dag_runs_currently_running` | gauge | Today's runs in `running` status |
 | `dagu_dag_runs_queued_total` | gauge | Runs waiting in all queues |
-| `dagu_dag_runs_total` | counter | Runs started today, by status. Labels: `status` |
+| `dagu_dag_runs_total` | gauge | Runs started today, by status. Labels: `status` |
 | `dagu_dag_runs_currently_running_by_dag` | gauge | Today's running runs per DAG. Labels: `dag` |
 | `dagu_dag_runs_queued_by_dag` | gauge | Queued runs per DAG. Labels: `dag` |
-| `dagu_dag_runs_total_by_dag` | counter | Runs started today, by DAG and status. Labels: `dag`, `status` |
+| `dagu_dag_runs_total_by_dag` | gauge | Runs started today, by DAG and status. Labels: `dag`, `status` |
 | `dagu_dag_run_duration_seconds` | histogram | Duration of today's finished runs. Buckets: 1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600 s. Labels: `dag` |
 | `dagu_queue_wait_seconds` | histogram | Time from queued to started for today's runs. Buckets: 1, 5, 10, 30, 60, 120, 300, 600 s. Labels: `dag` |
 
@@ -199,7 +199,11 @@ groups:
           summary: No active Dagu scheduler
 
       - alert: DaguRunFailed
-        expr: increase(dagu_dag_runs_total_by_dag{status="failed"}[15m]) > 0
+        # More failed runs than 15 minutes ago, or than none.
+        expr: |
+          dagu_dag_runs_total_by_dag{status="failed"}
+            > (dagu_dag_runs_total_by_dag{status="failed"} offset 15m
+               or dagu_dag_runs_total_by_dag{status="failed"} * 0)
         labels:
           severity: warning
         annotations:
